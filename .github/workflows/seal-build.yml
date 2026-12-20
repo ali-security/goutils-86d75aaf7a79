@@ -1,0 +1,66 @@
+name: seal-build
+
+# Build-and-pack only: the test suite runs on Travis (.travis.yml).
+on:
+  workflow_dispatch: {}
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+          # No go.mod/go.sum in this GOPATH-era module: nothing to key a cache on.
+          cache: false
+
+      - name: Build
+        run: |
+          mkdir -p "$RUNNER_TEMP/gopath/src/github.com/Masterminds"
+          cp -a "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gopath/src/github.com/Masterminds/goutils"
+          cd "$RUNNER_TEMP/gopath/src/github.com/Masterminds/goutils"
+          GO111MODULE=off GOPATH="$RUNNER_TEMP/gopath" go build ./...
+
+      - name: Pack module zip
+        run: |
+          # Module tree copy without the .github dir this fork adds (upstream ships none).
+          mkdir -p "$RUNNER_TEMP/mod" dist
+          cp -a . "$RUNNER_TEMP/mod/src"
+          rm -rf "$RUNNER_TEMP/mod/src/.github" "$RUNNER_TEMP/mod/src/.git"
+          mkdir -p "$RUNNER_TEMP/zipper" && cd "$RUNNER_TEMP/zipper"
+          cat > main.go <<'EOF'
+          package main
+
+          import (
+          	"log"
+          	"os"
+
+          	"golang.org/x/mod/module"
+          	"golang.org/x/mod/zip"
+          )
+
+          func main() {
+          	m := module.Version{Path: os.Args[1], Version: os.Args[2]}
+          	f, err := os.Create(os.Args[4])
+          	if err != nil {
+          		log.Fatal(err)
+          	}
+          	defer f.Close()
+          	if err := zip.CreateFromDir(f, m, os.Args[3]); err != nil {
+          		log.Fatal(err)
+          	}
+          }
+          EOF
+          go mod init example.com/zipper
+          go get golang.org/x/mod@v0.14.0
+          go run . github.com/Masterminds/goutils v1.1.0 "$RUNNER_TEMP/mod/src" "$GITHUB_WORKSPACE/dist/v1.1.0.zip"
+          unzip -l "$GITHUB_WORKSPACE/dist/v1.1.0.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: module-zip
+          path: dist/v1.1.0.zip
+          if-no-files-found: error

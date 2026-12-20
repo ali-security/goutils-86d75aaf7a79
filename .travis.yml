@@ -4,10 +4,29 @@ go:
   - 1.6
   - 1.7
   - 1.8
-  - tip
+  - 1.11
+
+# Travis now provisions Go through golang.org/dl, which has no go1.6/go1.7:
+# fetch those SDKs from dl.google.com when the requested version is missing.
+before_install:
+  - |
+    if ! go version 2>/dev/null | grep -q "go${TRAVIS_GO_VERSION} "; then
+      mkdir -p "$HOME/seal-go-sdk"
+      curl -sSfL "https://dl.google.com/go/go${TRAVIS_GO_VERSION}.linux-amd64.tar.gz" | tar -xz -C "$HOME/seal-go-sdk" --strip-components=1
+      export GOROOT="$HOME/seal-go-sdk"
+      export PATH="$GOROOT/bin:$PATH"
+    fi
+  - go version
+
+# The fork is cloned outside GOPATH, so the default `go get -v -t ./...`
+# fails with "no install location"; the package imports only the stdlib.
+install:
+  - go build -v
 
 script:
-  - go test -v
+  - bash -o pipefail -c 'go test -v 2>&1 | tee "$HOME/go-test.log"'
+  # go test prints no totals: summarise the per-test result lines.
+  - 'echo "TEST SUMMARY: $(grep -c "^--- PASS" "$HOME/go-test.log") passed, $(grep -c "^--- FAIL" "$HOME/go-test.log") failed, $(grep -c "^--- SKIP" "$HOME/go-test.log") skipped"'
 
 notifications:
   webhooks:
